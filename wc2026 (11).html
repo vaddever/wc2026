@@ -1116,6 +1116,13 @@ var WCS = new Date('2026-06-11T19:00:00Z');
 var KOS = new Date('2026-06-28T00:00:00Z');
 function daysTill(d) { return Math.max(0, Math.ceil((d.getTime() - Date.now()) / 864e5)); }
 
+function hashPass(pass) {
+  var enc = new TextEncoder();
+  return crypto.subtle.digest('SHA-256', enc.encode(pass)).then(function(buf) {
+    return Array.from(new Uint8Array(buf)).map(function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+  });
+}
+
 // Score picker component
 
 function APIKeyInput(props) {
@@ -1159,18 +1166,43 @@ function APIKeyInput(props) {
   </div>`;
 }
 
+function AnthropicKeyInput(props) {
+  var ks=useState(props.apiKey||''); var key=ks[0]; var setKey=ks[1];
+  var ss=useState(''); var status=ss[0]; var setStatus=ss[1];
+
+  function doSave() {
+    if (!key.trim()) return;
+    var k = key.trim();
+    localStorage.setItem('wc26_anthropic_key', k);
+    props.onSave(k);
+    setStatus('✓ Saved! AI features are now active.');
+  }
+
+  return html`<div style=${{display:'flex',flexDirection:'column',gap:8}}>
+    <div style=${{display:'flex',gap:8}}>
+      <input type="password" value=${key} placeholder="Anthropic API key (sk-ant-...)"
+        style=${{flex:1,fontFamily:'monospace',fontSize:12}}
+        onChange=${function(e){setKey(e.target.value);setStatus('');}} />
+      <button class="btn-p" style=${{fontSize:12,flexShrink:0}} onClick=${doSave}
+        disabled=${!key.trim()}>Save</button>
+    </div>
+    ${status&&html`<p style=${{fontSize:11,margin:0,color:'#4ade80'}}>${status}</p>`}
+    <p style=${{fontSize:11,color:'var(--dm)',margin:0}}>
+      Get a key at <a href="https://console.anthropic.com" target="_blank"
+        style=${{color:'var(--gold)'}}>console.anthropic.com</a> · Stored in your browser only
+    </p>
+  </div>`;
+}
+
 // ── Admin Lock Screen ───────────────────────────────────────────────────
 function AdminLock(props) {
   var ps = useState(''); var pass = ps[0]; var setPass = ps[1];
   var es = useState(''); var err = es[0]; var setErr = es[1];
   function tryUnlock() {
     if (!pass.trim()) return;
-    if (props.onUnlock(pass)) {
-      setErr('');
-    } else {
-      setErr('Incorrect passphrase. Try again.');
-      setPass('');
-    }
+    Promise.resolve(props.onUnlock(pass)).then(function(ok) {
+      if (!ok) { setErr('Incorrect passphrase. Try again.'); setPass(''); }
+    });
   }
   return html`<div style=${{textAlign:'center',padding:'32px 16px'}}>
     <div style=${{fontSize:48,marginBottom:12}}>🔐</div>
@@ -1204,10 +1236,19 @@ function MatchDetailModal(props) {
 
   function loadCommentary() {
     if (loading || commentary) return;
+    if (!props.anthropicKey) {
+      setCommentary('Set an Anthropic API key in Admin → AI Features to enable match previews.');
+      return;
+    }
     setLoading(true);
     fetch('https://api.anthropic.com/v1/messages', {
       method:'POST',
-      headers:{'Content-Type':'application/json'},
+      headers:{
+        'Content-Type':'application/json',
+        'x-api-key': props.anthropicKey,
+        'anthropic-version':'2023-06-01',
+        'anthropic-dangerous-direct-browser-access':'true'
+      },
       body: JSON.stringify({
         model:'claude-sonnet-4-20250514', max_tokens:250,
         messages:[{role:'user', content:'Write a punchy 3-sentence pre-match preview for ' + m.h + ' vs ' + m.a + ' at FIFA World Cup 2026. Mention likely tactics (' + homeFm + ' vs ' + awayFm + '), one key player each side, and give a bold prediction. Be exciting and concise.'}]
@@ -1292,6 +1333,37 @@ function MatchDetailModal(props) {
         ${!commentary&&html`<button class="btn-p" style=${{fontSize:11,padding:'5px 12px'}} onClick=${loadCommentary} disabled=${loading}>${loading?'Generating...':'Generate AI Preview'}</button>`}
       </div>
       ${commentary&&html`<p style=${{fontSize:13,color:'var(--tx)',lineHeight:1.6,margin:0}}>${commentary}</p>`}
+    </div>
+  </div>`;
+}
+
+function KOResultModal(props) {
+  var hs = useState(0); var h = hs[0]; var setH = hs[1];
+  var as = useState(0); var a = as[0]; var setA = as[1];
+  return html`<div class="modal">
+    <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+      <h2 style=${{margin:0}}>KO Match Result</h2>
+      <button class="btn" style=${{padding:'4px 8px'}} onClick=${props.onClose}><i class="ti ti-x"></i></button>
+    </div>
+    <div style=${{display:'flex',alignItems:'center',justifyContent:'center',gap:20,marginBottom:12}}>
+      <div style=${{textAlign:'center'}}>
+        <${TeamCircle} team=${props.home} size=${44} />
+        <div style=${{fontSize:13,fontWeight:500,marginTop:5}}>${props.home}</div>
+      </div>
+      <span style=${{color:'var(--mu)',fontSize:20,fontWeight:700}}>vs</span>
+      <div style=${{textAlign:'center'}}>
+        <${TeamCircle} team=${props.away} size=${44} />
+        <div style=${{fontSize:13,fontWeight:500,marginTop:5}}>${props.away}</div>
+      </div>
+    </div>
+    <div style=${{display:'flex',alignItems:'center',gap:16,marginBottom:20,justifyContent:'center'}}>
+      <${ScorePick} val=${h} onChange=${setH} label=${props.home} />
+      <span style=${{fontFamily:'Barlow Condensed',fontSize:28,fontWeight:700,color:'var(--mu)'}}>–</span>
+      <${ScorePick} val=${a} onChange=${setA} label=${props.away} />
+    </div>
+    <div style=${{display:'flex',gap:10}}>
+      <button class="btn" style=${{flex:1}} onClick=${props.onClose}>Cancel</button>
+      <button class="btn-p" style=${{flex:2}} onClick=${function(){props.onSave(h,a);}}>Save Result 🏆</button>
     </div>
   </div>`;
 }
@@ -1901,10 +1973,19 @@ function DashPage(props) {
               <p style=${{fontSize:12,color:'var(--mu)',margin:0,lineHeight:1.5}}>${item.summary}</p>
             </div>`;
           })}`
-        :html`<div class="card" style=${{textAlign:'center',padding:24}}>
-          <div style=${{fontSize:28,marginBottom:8}}>📡</div>
-          <p style=${{color:'var(--mu)',fontSize:13,margin:'0 0 12px'}}>Get the latest WC 2026 news powered by AI search.</p>
-          <button class="btn-p" style=${{fontSize:13}} onClick=${props.onFetchNews} disabled=${props.newsLoading}>${props.newsLoading?'Fetching news...':'Load Latest News ↗'}</button>
+        :html`<div class="card" style=${{padding:20}}>
+          <div style=${{textAlign:'center',marginBottom:props.anthropicKey?12:0}}>
+            <div style=${{fontSize:28,marginBottom:8}}>📡</div>
+            <p style=${{color:'var(--mu)',fontSize:13,margin:'0 0 12px'}}>Get the latest WC 2026 news powered by AI search.</p>
+            ${props.anthropicKey
+              ? html`<button class="btn-p" style=${{fontSize:13}} onClick=${props.onFetchNews} disabled=${props.newsLoading}>${props.newsLoading?'Fetching news...':'Load Latest News ↗'}</button>`
+              : null
+            }
+          </div>
+          ${!props.anthropicKey&&html`<div style=${{borderTop:'1px solid var(--bdr)',paddingTop:16,marginTop:4}}>
+            <p style=${{fontSize:12,color:'var(--mu)',margin:'0 0 10px',textAlign:'center'}}>Enter your Anthropic API key to enable news & AI features:</p>
+            <${AnthropicKeyInput} apiKey="" onSave=${props.onSaveAnthropicKey} />
+          </div>`}
         </div>`
       }
     </div>
@@ -2315,6 +2396,19 @@ function RoomPage(props) {
               </p>
               <${APIKeyInput} apiKey=${props.apiKey} onSave=${props.onSaveAPIKey} />
             </div>
+            <!-- AI Features configuration -->
+            <div class="card" style=${{padding:'14px 16px'}}>
+              <div style=${{fontWeight:600,marginBottom:8,display:'flex',alignItems:'center',gap:8}}>
+                🤖 AI Features
+                ${props.anthropicKey&&html`<span style=${{fontSize:11,color:'#4ade80',background:'rgba(74,222,128,.1)',
+                  borderRadius:10,padding:'2px 8px',border:'1px solid rgba(74,222,128,.2)'}}>Active ●</span>`}
+              </div>
+              <p style=${{fontSize:12,color:'var(--mu)',marginBottom:10}}>
+                Enter an <strong>Anthropic API key</strong> to enable AI match previews and live news.
+                Key is stored only in your browser.
+              </p>
+              <${AnthropicKeyInput} apiKey=${props.anthropicKey} onSave=${props.onSaveAnthropicKey} />
+            </div>
       <!-- Room overview -->
       <div class="card-dark" style=${{borderColor:'rgba(240,180,41,.2)',padding:'16px 18px'}}>
         <div style=${{fontSize:10,color:'var(--gold)',letterSpacing:2,fontFamily:'Barlow Condensed',fontWeight:700,marginBottom:10}}>⚙️ ROOM CONFIGURATION</div>
@@ -2501,6 +2595,8 @@ function App() {
   var koResults=s11f[0]; var setKoResults=s11f[1];
   var s11g=useState(localStorage.getItem('wc26_apikey')||'');
   var apiKey=s11g[0]; var setApiKey=s11g[1];
+  var s11h=useState(localStorage.getItem('wc26_anthropic_key')||'');
+  var anthropicKey=s11h[0]; var setAnthropicKey=s11h[1];
   var s12=useState(null); var toast=s12[0]; var setToast=s12[1];
   var s13=useState(0); var factI=s13[0]; var setFactI=s13[1];
   var s14=useState(0); var plyrI=s14[0]; var setPlyrI=s14[1];
@@ -2509,6 +2605,7 @@ function App() {
   var s17=useState(false); var qDone=s17[0]; var setQDone=s17[1];
   var s18=useState(null); var qSel=s18[0]; var setQSel=s18[1];
   var s19=useState(shuffle(QQ).slice(0,5)); var qSet=s19[0]; var setQSet=s19[1];
+  var s20=useState(null); var koModal=s20[0]; var setKoModal=s20[1];
 
   useEffect(function() {
     var sess = Sess.get('wc26s');
@@ -2548,7 +2645,6 @@ function App() {
     }
     var _initKey = localStorage.getItem('wc26_apikey')||'';
     if (_initKey) { runSync(_initKey); _syncTimer=setInterval(function(){runSync(localStorage.getItem('wc26_apikey')||'');},60000); }
-    return function(){if(_syncTimer)clearInterval(_syncTimer);};
 
     var fallback = setTimeout(function() {
       setScr(function(cur) { return cur === 'loading' ? 'welcome' : cur; });
@@ -2556,13 +2652,20 @@ function App() {
 
     var t1 = setInterval(function() { setFactI(function(i) { return (i+1)%FACTS.length; }); }, 6000);
     var t2 = setInterval(function() { setPlyrI(function(i) { return (i+1)%PLY.length; }); }, 4000);
-    return function() { if(unsub)unsub(); clearInterval(t1); clearInterval(t2); clearTimeout(fallback); };
+    return function() { if(unsub)unsub(); if(_syncTimer)clearInterval(_syncTimer); clearInterval(t1); clearInterval(t2); clearTimeout(fallback); };
   }, []);
 
   function fetchNews() {
+    if (!anthropicKey) { notify('Set an Anthropic API key in Admin → AI Features to load news','err'); return; }
     setNewsLoading(true);
     fetch('https://api.anthropic.com/v1/messages', {
-      method:'POST', headers:{'Content-Type':'application/json'},
+      method:'POST',
+      headers:{
+        'Content-Type':'application/json',
+        'x-api-key': anthropicKey,
+        'anthropic-version':'2023-06-01',
+        'anthropic-dangerous-direct-browser-access':'true'
+      },
       body: JSON.stringify({
         model:'claude-sonnet-4-20250514', max_tokens:700,
         tools:[{type:'web_search_20250305',name:'web_search'}],
@@ -2603,14 +2706,16 @@ function App() {
   function doLogout() { Sess.del('wc26s'); setUser(null); setRoom(null); setScr('welcome'); }
 
   function doCreate(name, pass) {
-    var code=genCode(), id=genId();
-    var nr = Object.assign({}, rooms);
-    nr[id] = {id:id, name:name, code:code, by:user.id, adminPass:pass, members:[user.id], created:new Date().toISOString()};
-    Store.set('rooms', nr);
-    var na = Object.assign({}, adminAuth); na[id] = true;
-    setAdminAuth(na); localStorage.setItem('wc26_adm_'+id, '1');
-    setRoom(nr[id]); setModal(null); setTab('matches'); setScr('room');
-    notify('Room created! Share code: ' + code);
+    hashPass(pass).then(function(hashedPass) {
+      var code=genCode(), id=genId();
+      var nr = Object.assign({}, rooms);
+      nr[id] = {id:id, name:name, code:code, by:user.id, adminPass:hashedPass, members:[user.id], created:new Date().toISOString()};
+      Store.set('rooms', nr);
+      var na = Object.assign({}, adminAuth); na[id] = true;
+      setAdminAuth(na); localStorage.setItem('wc26_adm_'+id, '1');
+      setRoom(nr[id]); setModal(null); setTab('matches'); setScr('room');
+      notify('Room created! Share code: ' + code);
+    });
   }
   function doJoin(code) {
     var f = Object.values(rooms).find(function(r){return r.code===code.toUpperCase().trim();});
@@ -2682,22 +2787,30 @@ function App() {
     notify('API key saved — scores syncing!');
   }
 
-  function doKOResult(km, h, a, hs, as) {
+  function doKOResult(km, h, a) {
     var upd = Object.assign({}, koResults);
-    upd[km.id] = {h: parseInt(hs)||0, a: parseInt(as)||0};
+    upd[km.id] = {h: h, a: a};
     setKoResults(upd);
     localStorage.setItem('wc26_kores', JSON.stringify(upd));
     notify('KO result saved!');
   }
   function verifyAdmin(pass) {
-    if (!room || !pass) return false;
-    if (room.adminPass === pass.trim()) {
-      var na = Object.assign({}, adminAuth); na[room.id] = true;
-      setAdminAuth(na);
-      localStorage.setItem('wc26_adm_' + room.id, '1');
-      return true;
-    }
-    return false;
+    if (!room || !pass) return Promise.resolve(false);
+    return hashPass(pass.trim()).then(function(hashedInput) {
+      var ok = room.adminPass === hashedInput;
+      if (ok) {
+        var na = Object.assign({}, adminAuth); na[room.id] = true;
+        setAdminAuth(na);
+        localStorage.setItem('wc26_adm_' + room.id, '1');
+      }
+      return ok;
+    });
+  }
+
+  function saveAnthropicKey(key) {
+    localStorage.setItem('wc26_anthropic_key', key);
+    setAnthropicKey(key);
+    notify('Anthropic API key saved — AI features active!');
   }
   var dl = daysTill(WCS);
 
@@ -2786,22 +2899,24 @@ function App() {
     </div>`}
 
     ${matchDetail&&html`<div class="ov" onClick=${function(e){if(e.target===e.currentTarget)setMatchDetail(null);}}>
-      <${MatchDetailModal} match=${matchDetail} results=${results} pred=${preds[user&&user.id+'_'+matchDetail.id]} onClose=${function(){setMatchDetail(null);}} />
+      <${MatchDetailModal} match=${matchDetail} results=${results} pred=${preds[user&&user.id+'_'+matchDetail.id]} onClose=${function(){setMatchDetail(null);}} anthropicKey=${anthropicKey} />
+    </div>`}
+
+    ${koModal&&html`<div class="ov" onClick=${function(e){if(e.target===e.currentTarget)setKoModal(null);}}>
+      <${KOResultModal} home=${koModal.h} away=${koModal.a} onClose=${function(){setKoModal(null);}} onSave=${function(h,a){doKOResult(koModal.km,koModal.h,koModal.a,h,a);setKoModal(null);}} />
     </div>`}
 
     <div class="page">
       ${scr==='welcome'&&html`<${WelcomePage} factI=${factI} plyrI=${plyrI} dl=${dl} onLogin=${function(){setAuthMode('login');setScr('auth');}} onReg=${function(){setAuthMode('reg');setScr('auth');}} />`}
       ${scr==='auth'&&html`<${AuthPage} mode=${authMode} setMode=${setAuthMode} onLogin=${doLogin} onReg=${doReg} onBack=${function(){setScr('welcome');}} />`}
-      ${scr==='dash'&&user&&html`<${DashPage} user=${user} rooms=${myRooms} factI=${factI} plyrI=${plyrI} dl=${dl} onEnter=${function(r){setRoom(r);setTab('matches');setScr('room');if(localStorage.getItem('wc26_adm_'+r.id)){var na=Object.assign({},adminAuth);na[r.id]=true;setAdminAuth(na);}}} onCreate=${function(){setModal({t:'create'});}} onJoin=${function(){setModal({t:'join'});}} news=${news} newsLoading=${newsLoading} onFetchNews=${fetchNews} />`}
+      ${scr==='dash'&&user&&html`<${DashPage} user=${user} rooms=${myRooms} factI=${factI} plyrI=${plyrI} dl=${dl} onEnter=${function(r){setRoom(r);setTab('matches');setScr('room');if(localStorage.getItem('wc26_adm_'+r.id)){var na=Object.assign({},adminAuth);na[r.id]=true;setAdminAuth(na);}}} onCreate=${function(){setModal({t:'create'});}} onJoin=${function(){setModal({t:'join'});}} news=${news} newsLoading=${newsLoading} onFetchNews=${fetchNews} anthropicKey=${anthropicKey} onSaveAnthropicKey=${saveAnthropicKey} />`}
 
       ${scr==='room'&&room&&user&&html`<${RoomPage} room=${room} user=${user} users=${users} tab=${tab} setTab=${setTab} grp=${grp} setGrp=${setGrp} lboard=${lboard} canPick=${canPick} myPick=${myPick} preds=${preds} results=${results} onBack=${function(){setScr('dash');}} onPredict=${function(m){setModal({t:'pred',m:m});}} onPickW=${function(){setModal({t:'winner'});}} onResult=${function(m){setModal({t:'result',m:m});}} onShowMatch=${function(m){setMatchDetail(m);}} onAdminUnlock=${verifyAdmin}
           isAdmin=${isAdmin} qualifiers=${qualifiers} koResults=${koResults}
           apiKey=${apiKey} onSaveAPIKey=${saveAPIKey}
-          onKOResult=${function(km,h,a){
-            var hs=prompt('Score for '+h+'?','0');
-            var as=prompt('Score for '+a+'?','0');
-            if(hs!==null&&as!==null) doKOResult(km,h,a,hs,as);
-          }} factI=${factI} qIdx=${qIdx} qScore=${qScore} qDone=${qDone} qSel=${qSel} qSet=${qSet} onAnswer=${ansQ} onNewQuiz=${newQuiz} onResetQuiz=${function(){setQIdx(0);setQScore(0);setQDone(false);setQSel(null);}} onExport=${doExport} />`}
+          onKOResult=${function(km,h,a){setKoModal({km:km,h:h,a:a});}}
+          anthropicKey=${anthropicKey} onSaveAnthropicKey=${saveAnthropicKey}
+          factI=${factI} qIdx=${qIdx} qScore=${qScore} qDone=${qDone} qSel=${qSel} qSet=${qSet} onAnswer=${ansQ} onNewQuiz=${newQuiz} onResetQuiz=${function(){setQIdx(0);setQScore(0);setQDone(false);setQSel(null);}} onExport=${doExport} />`}
     </div>
   </div>`;
 }

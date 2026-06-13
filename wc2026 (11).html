@@ -131,6 +131,8 @@
     .lbr{background:var(--bg2);border:1px solid var(--bdr);border-radius:var(--r);padding:12px 16px;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow)}
     ::-webkit-scrollbar{width:4px;height:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--bdr);border-radius:2px}
     @media(max-width:480px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+    @keyframes liveDot{0%,100%{transform:scale(1)}50%{transform:scale(1.4)}}
   </style>
 </head>
 <body>
@@ -896,14 +898,14 @@ function koMatchTeams(km, q, koRes) {
 }
 
 // ── Live score API (football-data.org) ──────────────────────────────────
-// Process raw API matches array → call onUpdate with result map
-function _applyMatches(matches, onUpdate) {
+// Process raw API matches array → call onUpdate (finished) and onLive (in-play)
+function _applyMatches(matches, onUpdate, onLive) {
   var ALL = MS.concat(KO_MS);
   var upd = {};
+  var live = {};
   (matches||[]).forEach(function(am){
-    if (am.status!=='FINISHED') return;
-    var sc=am.score&&am.score.fullTime;
-    if (!sc||sc.home===null||sc.away===null) return;
+    var st = am.status;
+    if (st!=='FINISHED'&&st!=='IN_PLAY'&&st!=='PAUSED') return;
     var hn=fdTeam(am.homeTeam&&am.homeTeam.name||'');
     var an=fdTeam(am.awayTeam&&am.awayTeam.name||'');
     var found=ALL.find(function(m){
@@ -911,12 +913,24 @@ function _applyMatches(matches, onUpdate) {
     });
     if (!found) return;
     var sw=(found.h===an);
-    upd[found.id]={h:sw?sc.away:sc.home, a:sw?sc.home:sc.away, auto:true};
+    if (st==='FINISHED') {
+      var sc=am.score&&am.score.fullTime;
+      if (!sc||sc.home===null||sc.away===null) return;
+      upd[found.id]={h:sw?sc.away:sc.home, a:sw?sc.home:sc.away, auto:true};
+    } else {
+      // IN_PLAY or PAUSED — grab whatever score fields exist
+      var ft=am.score&&am.score.fullTime;
+      var ht=am.score&&am.score.halfTime;
+      var cur=(ft&&ft.home!==null)?{h:sw?ft.away:ft.home,a:sw?ft.home:ft.away}:null;
+      var half=(ht&&ht.home!==null)?{h:sw?ht.away:ht.home,a:sw?ht.home:ht.away}:null;
+      live[found.id]={status:st, score:cur, halfTime:half, minute:am.minute||null};
+    }
   });
   if (Object.keys(upd).length) onUpdate(upd);
+  if (onLive) onLive(live);
 }
 
-function fetchLiveScores(apiKey, onUpdate) {
+function fetchLiveScores(apiKey, onUpdate, onLive) {
   if (!apiKey) return;
   var FD_URL = 'https://api.football-data.org/v4/competitions/2000/matches';
 
@@ -924,7 +938,7 @@ function fetchLiveScores(apiKey, onUpdate) {
   fetch(GS_URL + '?action=livescores')
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (d.ok) { _applyMatches(d.matches, onUpdate); return; }
+      if (d.ok) { _applyMatches(d.matches, onUpdate, onLive); return; }
       // GAS not updated yet → fall through to CORS proxy
       throw new Error('gas-not-updated');
     })
@@ -934,7 +948,7 @@ function fetchLiveScores(apiKey, onUpdate) {
         headers:{'X-Auth-Token': apiKey, 'X-Requested-With': 'XMLHttpRequest'}
       })
       .then(function(r){ return r.json(); })
-      .then(function(d){ _applyMatches(d.matches, onUpdate); })
+      .then(function(d){ _applyMatches(d.matches, onUpdate, onLive); })
       .catch(function(e){ console.warn('Live scores unavailable:', e.message); });
     });
 }
@@ -1115,6 +1129,18 @@ function shuffle(arr) { return arr.slice().sort(function() { return Math.random(
 var WCS = new Date('2026-06-11T19:00:00Z');
 var KOS = new Date('2026-06-28T00:00:00Z');
 function daysTill(d) { return Math.max(0, Math.ceil((d.getTime() - Date.now()) / 864e5)); }
+
+function liveMinute(utcStr, status) {
+  if (status === 'PAUSED') return 'HT';
+  var start = new Date(utcStr).getTime();
+  var elapsed = Math.floor((Date.now() - start) / 60000);
+  if (elapsed <= 0) return "1'";
+  if (elapsed <= 45) return elapsed + "'";
+  if (elapsed <= 60) return 'HT';
+  var second = elapsed - 60;
+  if (second <= 45) return (45 + Math.min(second, 45)) + "'";
+  return "90+'";
+}
 
 function hashPass(pass) {
   var enc = new TextEncoder();
@@ -2181,7 +2207,8 @@ function RoomPage(props) {
           var tv=fmtTime(m.utc);
           var isLive=st==='live';
           var isDone=st==='done'||st==='past';
-          var accColor=isLive?'#ef4444':isDone?'rgba(255,255,255,.07)':'rgba(255,255,255,.04)';
+          var ld=props.liveData&&props.liveData[m.id];
+          var accColor=isLive?'rgba(239,68,68,.07)':isDone?'rgba(255,255,255,.07)':'rgba(255,255,255,.04)';
           return html`<div key=${m.id}
             style=${{background:accColor,borderBottom:'1px solid var(--bdr)',cursor:'pointer',transition:'background .15s'}}
             onMouseEnter=${function(e){e.currentTarget.style.background=isLive?'rgba(239,68,68,.12)':'var(--bg3)';}}
@@ -2196,35 +2223,64 @@ function RoomPage(props) {
                 <div style=${{fontSize:10,color:'var(--dm)',fontWeight:600,letterSpacing:.5,marginBottom:7,textTransform:'uppercase'}}>Group ${m.gr}</div>
                 <div style=${{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
                   <${FlagImg} team=${m.h} w=${22} />
-                  <span style=${{fontSize:14,fontWeight:500,color:'var(--tx)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${m.h}</span>
-                  ${pred&&html`<span style=${{marginLeft:'auto',fontSize:11,color:'var(--mu)',flexShrink:0}}>${pred.h}</span>`}
+                  <div style=${{flex:1,minWidth:0}}>
+                    <div style=${{fontSize:14,fontWeight:500,color:'var(--tx)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${m.h}</div>
+                    <div style=${{fontSize:10,color:'var(--dm)',marginTop:1}}>${FORMATIONS[m.h]||'4-3-3'}</div>
+                  </div>
+                  ${pred&&html`<span style=${{fontSize:11,color:'var(--mu)',flexShrink:0}}>${pred.h}</span>`}
                 </div>
                 <div style=${{display:'flex',alignItems:'center',gap:8}}>
                   <${FlagImg} team=${m.a} w=${22} />
-                  <span style=${{fontSize:14,fontWeight:500,color:'var(--tx)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${m.a}</span>
-                  ${pred&&html`<span style=${{marginLeft:'auto',fontSize:11,color:'var(--mu)',flexShrink:0}}>${pred.a}</span>`}
+                  <div style=${{flex:1,minWidth:0}}>
+                    <div style=${{fontSize:14,fontWeight:500,color:'var(--tx)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${m.a}</div>
+                    <div style=${{fontSize:10,color:'var(--dm)',marginTop:1}}>${FORMATIONS[m.a]||'4-3-3'}</div>
+                  </div>
+                  ${pred&&html`<span style=${{fontSize:11,color:'var(--mu)',flexShrink:0}}>${pred.a}</span>`}
                 </div>
               </div>
 
               <!-- Score / Time column -->
-              <div style=${{textAlign:'right',flexShrink:0,minWidth:68}}>
+              <div style=${{textAlign:'center',flexShrink:0,minWidth:76}}>
                 ${res
                   ? html`<div style=${{fontFamily:'Barlow Condensed,sans-serif',fontSize:24,fontWeight:700,letterSpacing:1,lineHeight:1}}>
                       ${res.h}<span style=${{color:'var(--dm)',margin:'0 3px'}}>–</span>${res.a}
                     </div>
                     ${ep!==null&&html`<div style=${{fontSize:11,marginTop:4,color:ep===4?'#4ade80':ep===2?'#60a5fa':'#f87171',fontWeight:500}}>${ep===4?'🎯 Exact':ep===2?'✓ Winner':'✗ Missed'}</div>`}`
+                  : ld
+                  ? html`<div>
+                      ${ld.score
+                        ? html`<div style=${{fontFamily:'Barlow Condensed,sans-serif',fontSize:22,fontWeight:700,letterSpacing:1,lineHeight:1}}>
+                            ${ld.score.h}<span style=${{color:'var(--dm)',margin:'0 3px'}}>–</span>${ld.score.a}
+                          </div>`
+                        : (ld.halfTime&&ld.status==='PAUSED')
+                        ? html`<div style=${{fontFamily:'Barlow Condensed,sans-serif',fontSize:22,fontWeight:700,letterSpacing:1,lineHeight:1}}>
+                            ${ld.halfTime.h}<span style=${{color:'var(--dm)',margin:'0 3px'}}>–</span>${ld.halfTime.a}
+                          </div>`
+                        : null
+                      }
+                      <div style=${{fontSize:11,color:'#ef4444',fontWeight:700,marginTop:3,display:'flex',alignItems:'center',justifyContent:'center',gap:3}}>
+                        <span style=${{display:'inline-block',width:6,height:6,borderRadius:3,background:'#ef4444',animation:'liveDot 1s infinite'}}></span>
+                        ${ld.status==='PAUSED'?'HT':ld.minute?(ld.minute+"'"):liveMinute(m.utc,ld.status)}
+                      </div>
+                    </div>`
                   : html`<div style=${{fontSize:11,color:'var(--dm)',fontWeight:500,letterSpacing:.3}}>${tv.day}</div>
                     <div style=${{fontSize:14,fontWeight:700,color:'var(--tx)',lineHeight:1.15}}>${tv.date}</div>
-                    <div style=${{fontSize:12,color:isLive?'#ef4444':'var(--mu)',fontWeight:isLive?700:400,marginTop:1}}>${isLive?'🔴 LIVE':tv.time}</div>`
+                    <div style=${{fontSize:12,color:isLive?'#ef4444':'var(--mu)',fontWeight:isLive?700:400,marginTop:1,animation:isLive?'pulse 1.5s infinite':undefined}}>${isLive?'🔴 LIVE':tv.time}</div>`
                 }
               </div>
             </div>
 
             <!-- Action bar -->
-            ${(st==='soon'||res||props.isAdmin)&&html`<div style=${{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 14px 8px',borderTop:'1px solid rgba(255,255,255,.04)'}}>
+            ${(st==='soon'||st==='live'||res||props.isAdmin)&&html`<div style=${{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 14px 8px',borderTop:'1px solid rgba(255,255,255,.04)'}}>
               <div>
                 ${st==='soon'&&html`<span style=${{fontSize:12,color:pred?'var(--mu)':'var(--dm)'}}>
                   ${pred?html`Pick: <strong style=${{color:'var(--tx)'}}>${pred.h}–${pred.a}</strong>`:html`<em>No prediction</em>`}
+                </span>`}
+                ${st==='live'&&!res&&html`<span style=${{fontSize:12,color:'#ef4444',fontWeight:600,animation:'pulse 1.5s infinite'}}>
+                  ${ld&&(ld.score||(ld.halfTime&&ld.status==='PAUSED'))
+                    ? html`⚽ <strong>${(ld.score||ld.halfTime).h}–${(ld.score||ld.halfTime).a}</strong>${ld.status==='PAUSED'?' · HT':''}`
+                    : 'Match in progress'
+                  }
                 </span>`}
                 ${res&&pred&&html`<span style=${{fontSize:12,color:'var(--mu)'}}>${ep===4?'🎯':ep===2?'✅':'—'} Predicted: <strong>${pred.h}–${pred.a}</strong></span>`}
               </div>
@@ -2606,6 +2662,7 @@ function App() {
   var s18=useState(null); var qSel=s18[0]; var setQSel=s18[1];
   var s19=useState(shuffle(QQ).slice(0,5)); var qSet=s19[0]; var setQSet=s19[1];
   var s20=useState(null); var koModal=s20[0]; var setKoModal=s20[1];
+  var s21=useState({}); var liveData=s21[0]; var setLiveData=s21[1];
 
   useEffect(function() {
     var sess = Sess.get('wc26s');
@@ -2629,22 +2686,23 @@ function App() {
     Store.listen('tpicks', function(v) { setTpicks(v||{}); });
     Store.listen('results', function(v) { setResults(v||{}); });
 
-    // ── Live score auto-sync every 60 s ────────────────────────────────
+    // ── Live score auto-sync (30 s when live, 60 s otherwise) ─────────
     var _syncTimer = null;
+    function _handleResults(updates) {
+      var grpU={}, koU={};
+      var koIds = KO_MS.map(function(m){return m.id;});
+      Object.keys(updates).forEach(function(id){
+        if(koIds.indexOf(id)>=0) koU[id]=updates[id]; else grpU[id]=updates[id];
+      });
+      if(Object.keys(grpU).length) setResults(function(p){var n=Object.assign({},p,grpU);Store.set('results',n);return n;});
+      if(Object.keys(koU).length) setKoResults(function(p){var n=Object.assign({},p,koU);localStorage.setItem('wc26_kores',JSON.stringify(n));return n;});
+    }
     function runSync(key) {
       if (!key) return;
-      fetchLiveScores(key, function(updates) {
-        var grpU={}, koU={};
-        var koIds = KO_MS.map(function(m){return m.id;});
-        Object.keys(updates).forEach(function(id){
-          if(koIds.indexOf(id)>=0) koU[id]=updates[id]; else grpU[id]=updates[id];
-        });
-        if(Object.keys(grpU).length) setResults(function(p){var n=Object.assign({},p,grpU);Store.set('results',n);return n;});
-        if(Object.keys(koU).length) setKoResults(function(p){var n=Object.assign({},p,koU);localStorage.setItem('wc26_kores',JSON.stringify(n));return n;});
-      });
+      fetchLiveScores(key, _handleResults, function(live){ setLiveData(live); });
     }
     var _initKey = localStorage.getItem('wc26_apikey')||'';
-    if (_initKey) { runSync(_initKey); _syncTimer=setInterval(function(){runSync(localStorage.getItem('wc26_apikey')||'');},60000); }
+    if (_initKey) { runSync(_initKey); _syncTimer=setInterval(function(){runSync(localStorage.getItem('wc26_apikey')||'');}, anyLive()?30000:60000); }
 
     var fallback = setTimeout(function() {
       setScr(function(cur) { return cur === 'loading' ? 'welcome' : cur; });
@@ -2774,7 +2832,6 @@ function App() {
   function saveAPIKey(key) {
     localStorage.setItem('wc26_apikey', key);
     setApiKey(key);
-    // restart sync with new key
     fetchLiveScores(key, function(updates) {
       var grpU={}, koU={};
       Object.keys(updates).forEach(function(id){
@@ -2783,7 +2840,7 @@ function App() {
       });
       if(Object.keys(grpU).length) setResults(function(p){var n=Object.assign({},p,grpU);Store.set('results',n);return n;});
       if(Object.keys(koU).length) setKoResults(function(p){var n=Object.assign({},p,koU);localStorage.setItem('wc26_kores',JSON.stringify(n));return n;});
-    });
+    }, function(live){ setLiveData(live); });
     notify('API key saved — scores syncing!');
   }
 
@@ -2912,7 +2969,7 @@ function App() {
       ${scr==='dash'&&user&&html`<${DashPage} user=${user} rooms=${myRooms} factI=${factI} plyrI=${plyrI} dl=${dl} onEnter=${function(r){setRoom(r);setTab('matches');setScr('room');if(localStorage.getItem('wc26_adm_'+r.id)){var na=Object.assign({},adminAuth);na[r.id]=true;setAdminAuth(na);}}} onCreate=${function(){setModal({t:'create'});}} onJoin=${function(){setModal({t:'join'});}} news=${news} newsLoading=${newsLoading} onFetchNews=${fetchNews} anthropicKey=${anthropicKey} onSaveAnthropicKey=${saveAnthropicKey} />`}
 
       ${scr==='room'&&room&&user&&html`<${RoomPage} room=${room} user=${user} users=${users} tab=${tab} setTab=${setTab} grp=${grp} setGrp=${setGrp} lboard=${lboard} canPick=${canPick} myPick=${myPick} preds=${preds} results=${results} onBack=${function(){setScr('dash');}} onPredict=${function(m){setModal({t:'pred',m:m});}} onPickW=${function(){setModal({t:'winner'});}} onResult=${function(m){setModal({t:'result',m:m});}} onShowMatch=${function(m){setMatchDetail(m);}} onAdminUnlock=${verifyAdmin}
-          isAdmin=${isAdmin} qualifiers=${qualifiers} koResults=${koResults}
+          isAdmin=${isAdmin} qualifiers=${qualifiers} koResults=${koResults} liveData=${liveData}
           apiKey=${apiKey} onSaveAPIKey=${saveAPIKey}
           onKOResult=${function(km,h,a){setKoModal({km:km,h:h,a:a});}}
           anthropicKey=${anthropicKey} onSaveAnthropicKey=${saveAnthropicKey}

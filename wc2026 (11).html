@@ -1100,7 +1100,7 @@ var Sess = {
 // Helpers
 function calcPts(p, r) {
   if (!p || !r) return null;
-  if (p.h === r.h && p.a === r.a) return 2;
+  if (p.h === r.h && p.a === r.a) return 4;
   var pw = p.h > p.a ? 1 : p.h < p.a ? -1 : 0;
   var rw = r.h > r.a ? 1 : r.h < r.a ? -1 : 0;
   return pw === rw ? 2 : 0;
@@ -1639,7 +1639,7 @@ function WelcomePage(props) {
       <div class="card-dark" style=${{borderColor:'rgba(240,180,41,.15)'}}>
         <div style=${{fontSize:10,color:'var(--mu)',letterSpacing:1.5,marginBottom:10,fontFamily:'Barlow Condensed',fontWeight:600}}>SCORING</div>
         <div style=${{display:'flex',flexDirection:'column',gap:7,fontSize:12}}>
-          <div style=${{display:'flex',justifyContent:'space-between'}}><span style=${{color:'var(--mu)'}}>🎯 Exact score</span><span style=${{color:'var(--gn)',fontWeight:500}}>2 pts</span></div>
+          <div style=${{display:'flex',justifyContent:'space-between'}}><span style=${{color:'var(--mu)'}}>🎯 Exact score</span><span style=${{color:'var(--gn)',fontWeight:500}}>4 pts</span></div>
           <div style=${{display:'flex',justifyContent:'space-between'}}><span style=${{color:'var(--mu)'}}>✅ Correct winner</span><span style=${{color:'var(--bl)',fontWeight:500}}>2 pts</span></div>
           <div style=${{display:'flex',justifyContent:'space-between'}}><span style=${{color:'var(--mu)'}}>🏆 Tournament pick</span><span style=${{color:'var(--gold)',fontWeight:500}}>+5 pts</span></div>
         </div>
@@ -2333,7 +2333,7 @@ function RoomPage(props) {
       <div class="card" style=${{marginTop:14,background:'var(--bg3)'}}>
         <h3>Scoring guide</h3>
         <div style=${{display:'flex',flexDirection:'column',gap:6,fontSize:13,color:'var(--mu)'}}>
-          <div style=${{display:'flex',justifyContent:'space-between'}}>🎯 Exact score<strong style=${{color:'#22c55e'}}>2 pts</strong></div>
+          <div style=${{display:'flex',justifyContent:'space-between'}}>🎯 Exact score<strong style=${{color:'#22c55e'}}>4 pts</strong></div>
           <div style=${{display:'flex',justifyContent:'space-between'}}>✅ Correct winner / draw<strong style=${{color:'#60a5fa'}}>2 pts</strong></div>
           <div style=${{display:'flex',justifyContent:'space-between'}}>❌ Wrong prediction<strong style=${{color:'var(--dm)'}}>0 pts</strong></div>
           <div style=${{display:'flex',justifyContent:'space-between'}}>🏆 Correct tournament winner<strong style=${{color:'var(--gold)'}}>+5 pts</strong></div>
@@ -2960,7 +2960,7 @@ function App() {
     </div>`}
 
     ${koModal&&html`<div class="ov" onClick=${function(e){if(e.target===e.currentTarget)setKoModal(null);}}>
-      <${KOResultModal} home=${koModal.h} away=${koModal.a} onClose=${function(){setKoModal(null);}} onSave=${function(h,a){doKOResult(koModal.km,koModal.h,koModal.a,h,a);setKoModal(null);}} />
+      <${KOResultModal} home=${koModal.h} away=${koModal.a} onClose=${function(){setKoModal(null);}} onSave=${function(h,a){doKOResult(koModal.km,h,a);setKoModal(null);}} />
     </div>`}
 
     <div class="page">
